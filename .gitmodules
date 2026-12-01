@@ -1,0 +1,28 @@
+[submodule "deps/ik_solver_msgs"]
+	path = deps/ik_solver_msgs
+	url = https://github.com/JRL-CARI-CNR-UNIBS/ik_solver_msgs.git
+	branch = master
+[submodule "deps/ik_solver"]
+	path = deps/ik_solver
+	url = https://github.com/JRL-CARI-CNR-UNIBS/ik_solver.git
+	branch = master
+[submodule "deps/ur_ik_solver"]
+	path = deps/ur_ik_solver
+	url = https://github.com/JRL-CARI-CNR-UNIBS/ur_ik_solver.git
+	branch = master
+[submodule "deps/collision_check_server"]
+	path = deps/collision_check_server
+	url = https://github.com/JRL-CARI-CNR-UNIBS/collision_check_server.git
+	branch = ros2
+[submodule "deps/moveit_collision_checker"]
+	path = deps/moveit_collision_checker
+	url = https://github.com/JRL-CARI-CNR-UNIBS/moveit_collision_checker.git
+	branch = removing_cnr_logger_and_params
+[submodule "deps/graph_core"]
+	path = deps/graph_core
+	url = https://github.com/JRL-CARI-CNR-UNIBS/graph_core.git
+	branch = apple_Test
+[submodule "deps/mirrt_star"]
+	path = deps/mirrt_star
+	url = https://github.com/JRL-CARI-CNR-UNIBS/mirrt_star.git
+	branch = removing_cnr_logger_and_params

@@ -1,0 +1,17 @@
+ply_to_octomap:
+    ## HALF POINTCLOUD
+    # x: 12.497
+    # y: -55.471
+    # z: -312.6788
+    ## FULL POINTCLOUD
+    x: 8.003 
+    y: -85.372
+    z: -305.8818
+    roll: 0.0
+    pitch: 0.0
+    yaw: 0.0
+
+octomap_to_planning_scene:
+    x: 1.20
+    y: 0.20
+    z: 0.0

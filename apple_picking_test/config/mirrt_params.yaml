@@ -1,0 +1,30 @@
+# Optimal Fruit-Aware MIRRT* solver parameters (Table 4, theta*)
+mirrt_star:
+  # Tree expansion & kinematics
+  use_kdtree: true
+  max_distance: 0.31
+  extend: false
+  bidirectional: true
+  rewire_radius: 0.403
+  k_nearest: false
+
+  # Sampling strategy & tube exploitation
+  mixed_strategy: true
+  local_bias: 0.70
+  tube_radius: 0.85
+  forgetting_factor: 0.9839265580204023
+
+  # Multi-Armed Bandit goal selection
+  policy_type: "MultiArmedBandit"
+  policy_name: "eGreedy"
+  reward_fcn: "RelativeImprovement"
+  warm_start_reward: false
+  epsilon_coef: 0.1
+  epsilon_exp: 0.955
+  egreedy_forgetting_factor: 0.0
+  egreedy_reward_forgetting_factor: 0.0
+  reward_gain: 1.0
+
+  # Termination & goal weighting
+  utopia_tolerance: 1.4
+  apple_weight: 10.0

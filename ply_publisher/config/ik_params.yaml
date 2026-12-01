@@ -1,0 +1,62 @@
+/ur_ik_solver/ur_ik:
+  ros__parameters:
+    type: ik_solver/Ur10eIkSolver
+    #base_frame: world # base frame of the chain
+    base_frame: ur10e_base_link # base frame of the chain
+    flange_frame: ur10e_tool0 # end frame of the chain
+
+    tool_frame: open_tip # destination frame of the IK (it should be rigid attached to flange_frame)
+    desired_solutions: 256 # number of desired solution
+    joint_names:
+    - ur10e_shoulder_pan_joint
+    - ur10e_shoulder_lift_joint
+    - ur10e_elbow_joint
+    - ur10e_wrist_1_joint
+    - ur10e_wrist_2_joint
+    - ur10e_wrist_3_joint
+
+    min_stall_iterations: 100
+    max_stall_iterations: 100000
+    parallel_ik_mode: 2
+    robot_description_topic: /robot_description
+
+    filter_duplicates: false
+    initial_conf: [1.57079632679, -2.09439510239, 2.00712863979, -1.57079632679, -1.57079632679, 0.0]
+
+    task_redundant:
+      # Random sampling: n_samples IS the total perturbation count (no per-axis multiplication),
+      # so it avoids the grid's combinatorial blowup while covering the same neighborhood as the
+      # grid below. seed makes it reproducible across Optuna trials (Common Random Numbers);
+      # remove that key to fall back to non-deterministic sampling.
+      type: random
+      n_samples: 450         # same total budget as the original 12x5x5=300 grid
+      seed: 42
+      roll:
+        mean: 0.26179938780               # 15 deg: center of the original -150..+180 deg range
+        standard_deviation: 1.43989663290 # 82.5 deg (~2 sigma spans most of the original 330 deg range)
+      pitch:
+        mean: 0.0
+        standard_deviation: 0.3926990817  # 22.5 deg (~2 sigma spans most of the original +/-45 deg range)
+      yaw:
+        mean: 0.0
+        standard_deviation: 0.3926990817  # 22.5 deg (~2 sigma spans most of the original +/-45 deg range)
+
+      # Original dense grid mode, kept for reference / easy rollback:
+      # type: grid
+      # roll:
+      #   min: -2.61799387799   # -150 deg (avoids duplicate +/-180 deg)
+      #   max: 3.14159265359    # +180 deg
+      #   step: 0.5235987756    # 30 deg (12 values total)
+      # pitch:
+      #   min: -0.78539816339   # -45 deg
+      #   max: 0.78539816339    # +45 deg
+      #   step: 0.2    # 22.5 deg (5 values: -45°, -22.5°, 0°, +22.5°, +45°)
+      # yaw:
+      #   min: -0.78539816339   # -45 deg
+      #   max: 0.78539816339    # +45 deg
+      #   step: 0.2    # 22.5 deg (5 values: -45°, -22.5°, 0°, +22.5°, +45°)
+
+/collision_checker/ik_collision_check:
+  ros__parameters:
+    padding: 0.0
+    scaling: 1.0

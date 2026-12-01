@@ -1,0 +1,9 @@
+bool is_scene_new
+geometry_msgs/PoseArray apple_poses
+float64[] apple_costs
+string[] apple_ids
+---
+bool new_configurations_added
+string[] valid_apple_ids
+float64[] valid_apple_costs
+sensor_msgs/JointState[] valid_configurations

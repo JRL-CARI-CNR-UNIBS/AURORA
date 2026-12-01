@@ -1,0 +1,21 @@
+fruit_aware_harvesting_example:
+  ros__parameters:
+    # Robot cell settings (adapt these + robot_name/moveit_config_package for your cell)
+    group_name: "arm"
+    base_frame_id: "world"
+    start_configuration: [1.570796327, -2.09440, 2.00713, -1.570796327, -1.570796327, 0.0]  # Empty list uses current state
+    apple_service_name: "/apple_ik_collision_check"
+
+    # Paper algorithm parameters (Table 4)
+    apple_weight: 10.0
+    max_solver_time: 13.5
+    goal_registration_alpha: 0.05
+    goal_search_time_portion: 0.4
+    good_solution_timeout_portion: 0.1
+    good_solution_utopia_factor: 3.0
+    max_consecutive_failures: 10
+
+    # Trajectory visualization in RViz (/display_planned_path)
+    publish_trajectory: true
+    max_velocity_scaling_factor: 0.3
+    max_acceleration_scaling_factor: 0.3
