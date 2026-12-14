@@ -24,6 +24,7 @@ find_package(graph_core REQUIRED)
 find_package(mirrt_star REQUIRED)
 
 find_package(rclcpp REQUIRED)
+find_package(rclcpp_action REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(shape_msgs REQUIRED)
 find_package(moveit_core REQUIRED)
@@ -61,6 +62,7 @@ target_include_directories(fruit_aware_harvesting_example PUBLIC
 )
 ament_target_dependencies(fruit_aware_harvesting_example PUBLIC
   rclcpp
+  rclcpp_action
   geometry_msgs
   shape_msgs
   moveit_core

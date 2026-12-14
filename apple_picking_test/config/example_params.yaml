@@ -21,7 +21,10 @@ fruit_aware_harvesting_example:
     good_solution_utopia_factor: 3.0
     max_consecutive_failures: 10
 
-    # Trajectory visualization in RViz (/display_planned_path)
-    publish_trajectory: true
+    # Trajectory execution & RViz visualization
+    execute_trajectory: false                 # Send trajectories to MoveIt's /execute_trajectory action (cell-agnostic)
+    retract_to_start: true                    # When executing, retract along the reversed path after each pick (false = chain apple-to-apple)
+    execute_action_name: "/execute_trajectory"
+    publish_trajectory: true                  # Preview ghost trajectory on /display_planned_path (used when execute_trajectory is false)
     max_velocity_scaling_factor: 0.3
     max_acceleration_scaling_factor: 0.3

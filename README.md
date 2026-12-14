@@ -135,6 +135,15 @@ Make sure ROS 2 Jazzy (`source /opt/ros/jazzy/setup.bash`), your cell workspace 
    ```
    By default this loads [`PointCloud_results/results_table.csv`](PointCloud_results/results_table.csv) using [`translation.yaml`](ply_publisher/config/translation.yaml).
 
+   - **Execute trajectories on the simulated/real robot** (instead of previewing only the looping RViz ghost):
+     ```bash
+     ros2 launch apple_picking_test harvesting_example.launch.py \
+       robot_name:=<your_robot_name> \
+       moveit_config_package:=<your_moveit_config_pkg> \
+       execute_trajectory:=true
+     ```
+     This sends time-parameterized trajectories to MoveIt's cell-agnostic `/execute_trajectory` action and skips `/display_planned_path`. By default (`retract_to_start:=true`), the robot retracts back along the reversed path after each pick; pass `retract_to_start:=false` to move directly apple-to-apple.
+
    - **Switch to the half-canopy dataset (`PointCloud_results/*_half.*`)**:
      ```bash
      # Terminal 5 (canopy)
@@ -157,3 +166,35 @@ Make sure ROS 2 Jazzy (`source /opt/ros/jazzy/setup.bash`), your cell workspace 
        moveit_config_package:=<your_moveit_config_pkg> \
        apples_csv_path:=$(ros2 pkg prefix apple_picking_test)/share/apple_picking_test/config/sample_apples.csv
      ```
+
+---
+
+## 4. Tuning Algorithm Parameters
+
+All algorithm, solver, IK, and scene-filtering parameters live in YAML configs or launch arguments and can be tuned without recompiling C++ code:
+
+- **MIRRT\* Solver & Multi-Armed Bandit Hyperparameters** — [`apple_picking_test/config/mirrt_params.yaml`](apple_picking_test/config/mirrt_params.yaml) (loaded by both `offline_mirrt_example` and `fruit_aware_harvesting_example`; override at runtime via `mirrt_params_file:=/path/to/custom.yaml` in [`harvesting_example.launch.py`](apple_picking_test/launch/harvesting_example.launch.py)):
+  - **Tree expansion & rewiring**: `use_kdtree`, `max_distance`, `extend`, `bidirectional`, `rewire_radius`, `k_nearest`
+  - **Informed / tube sampling**: `mixed_strategy`, `local_bias`, `tube_radius`, `forgetting_factor`
+  - **Multi-Armed Bandit goal selection**: `policy_type`, `policy_name`, `reward_fcn`, `warm_start_reward`, `epsilon_coef`, `epsilon_exp`, `egreedy_forgetting_factor`, `egreedy_reward_forgetting_factor`, `reward_gain`
+  - **Termination & goal weighting**: `utopia_tolerance`, `apple_weight`
+
+- **Harvesting Loop, Stochastic Goal Registration (Algorithm 1), and Early Stopping (Algorithm 2)** — [`apple_picking_test/config/example_params.yaml`](apple_picking_test/config/example_params.yaml) (override at runtime via `params_file:=/path/to/custom.yaml`):
+  - `apple_weight` (fruit quality vs. joint-space path-length trade-off; keep matched with `mirrt_params.yaml` when tuning)
+  - `max_solver_time`, `goal_registration_alpha`, `goal_search_time_portion`
+  - `good_solution_timeout_portion`, `good_solution_utopia_factor`, `max_consecutive_failures`
+  - Trajectory execution, visualization & timing: `execute_trajectory`, `retract_to_start`, `execute_action_name`, `publish_trajectory`, `max_velocity_scaling_factor`, `max_acceleration_scaling_factor`
+  - *(Note: `offline_mirrt_example` loads solver settings from `mirrt_params.yaml`, while its loop/registration constants `apple_weight`, `alpha`, `max_solver_time`, and early-stopping arguments are defined in [`apple_picking_test/src/offline_mirrt_example.cpp`](apple_picking_test/src/offline_mirrt_example.cpp).)*
+
+- **Task-Redundant IK Sampling & Collision Margin** — [`ply_publisher/config/ik_params.yaml`](ply_publisher/config/ik_params.yaml):
+  - Solver limits: `desired_solutions`, `min_stall_iterations`, `max_stall_iterations`, `parallel_ik_mode`, `filter_duplicates`
+  - Redundancy sampling (`task_redundant`): `type` (`random` or the commented-out `grid` mode), `n_samples`, `seed`, and `roll`/`pitch`/`yaw` distributions
+  - Collision checker padding/scaling under `/collision_checker/ik_collision_check`: `padding`, `scaling`
+
+- **Canopy OctoMap & Point-Cloud Filtering** — launch arguments of [`ply_publisher/launch/tree_to_octomap.launch.py`](ply_publisher/launch/tree_to_octomap.launch.py):
+  - `leaf_size` (voxel/OctoMap resolution), `apple_margin`, `max_apple_radius`
+  - `remove_outliers`, `outlier_radius`, `outlier_min_neighbors`
+  - `remove_isolated_clusters`, `cluster_tolerance`, `min_cluster_size`
+
+> **Tip:** Unless you built the workspace with `--symlink-install` (or pass custom `params_file:=...` / `mirrt_params_file:=...` overrides), edits to installed YAML files require re-running `colcon build --packages-select apple_picking_test ply_publisher_pkg`.
+

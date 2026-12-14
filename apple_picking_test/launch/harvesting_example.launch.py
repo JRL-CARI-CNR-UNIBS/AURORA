@@ -49,6 +49,16 @@ def generate_launch_description():
         default_value='',
         description='Optional override for robot base link used to orient nominal apple approach poses'
     )
+    execute_trajectory_arg = DeclareLaunchArgument(
+        'execute_trajectory',
+        default_value='',
+        description='Optional boolean override (true/false) to execute planned trajectories via MoveIt /execute_trajectory'
+    )
+    retract_to_start_arg = DeclareLaunchArgument(
+        'retract_to_start',
+        default_value='',
+        description='Optional boolean override (true/false) to retract along reversed path after each pick when executing'
+    )
 
     def _create_node(context, *args, **kwargs):
         robot_name = LaunchConfiguration('robot_name').perform(context).strip()
@@ -62,6 +72,10 @@ def generate_launch_description():
             val = LaunchConfiguration(arg_name).perform(context).strip()
             if val:
                 cli_overrides[arg_name] = val
+        for bool_arg_name in ('execute_trajectory', 'retract_to_start'):
+            val = LaunchConfiguration(bool_arg_name).perform(context).strip()
+            if val:
+                cli_overrides[bool_arg_name] = val.lower() in ('true', '1', 'yes')
 
         # Write CLI overrides into a temporary node-scoped YAML so they always take precedence
         # over node-scoped keys in params_file (plain Python dicts merge under '/**').
@@ -102,5 +116,7 @@ def generate_launch_description():
         apples_csv_arg,
         translation_yaml_arg,
         robot_base_link_arg,
+        execute_trajectory_arg,
+        retract_to_start_arg,
         OpaqueFunction(function=_create_node),
     ])
