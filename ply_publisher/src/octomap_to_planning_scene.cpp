@@ -28,17 +28,17 @@ public:
         base_frame_ = this->get_parameter("base_frame_id").as_string();
 
         load_yaml_params();
-        // 1. Client per il servizio di MoveIt /apply_planning_scene
+        // 1. MoveIt /apply_planning_scene service client
         client_ = this->create_client<moveit_msgs::srv::ApplyPlanningScene>(service_name);
 
-        // 2. Subscriber per leggere una singola volta la OctoMap
+        // 2. One-shot subscriber for the OctoMap
         octomap_sub_ = this->create_subscription<octomap_msgs::msg::Octomap>(
             octomap_topic, rclcpp::QoS(1).transient_local(),
             std::bind(&OctomapOneShotClient::octomapCallback, this, std::placeholders::_1));
 
         RCLCPP_INFO(
             this->get_logger(),
-            "In attesa della prima OctoMap su '%s' per il caricamento one-shot su '%s'...",
+            "Waiting for first OctoMap on '%s' for one-shot upload to '%s'...",
             octomap_topic.c_str(), service_name.c_str());
     }
 
@@ -103,25 +103,25 @@ private:
 
     void octomapCallback(const octomap_msgs::msg::Octomap::SharedPtr msg)
     {
-        // Garantisce che il blocco venga eseguito una sola volta
+        // Ensure the request is sent at most once
         if (request_sent_)
         {
             return;
         }
         request_sent_ = true;
 
-        // Spegniamo il subscriber immediatamente per non ricevere altri messaggi
+        // Reset subscriber immediately to ignore any subsequent messages
         octomap_sub_.reset();
 
-        // Verifichiamo che il server di MoveIt sia disponibile
+        // Wait for MoveIt /apply_planning_scene service availability
         if (!client_->wait_for_service(std::chrono::seconds(5)))
         {
-            RCLCPP_ERROR(this->get_logger(), "Il servizio /apply_planning_scene non risponde. Uscita.");
+            RCLCPP_ERROR(this->get_logger(), "Service /apply_planning_scene is not responding. Exiting.");
             rclcpp::shutdown();
             return;
         }
 
-        // A. Prepariamo l'oggetto OctomapWithPose
+        // A. Prepare OctomapWithPose message
         octomap_msgs::msg::OctomapWithPose octomap_with_pose;
         octomap_with_pose.header = msg->header;
         if (octomap_with_pose.header.frame_id.empty())
@@ -131,17 +131,17 @@ private:
         octomap_with_pose.octomap = *msg;
 
         geometry_msgs::msg::Pose origin_pose;
-        origin_pose.position.x = translation_x_; // Traslazione lungo l'asse x
-        origin_pose.position.y = translation_y_; // Traslazione lungo l'asse y
-        origin_pose.position.z = translation_z_; // Traslazione lungo l'asse z
+        origin_pose.position.x = translation_x_;
+        origin_pose.position.y = translation_y_;
+        origin_pose.position.z = translation_z_;
 
-        // Conversione roll, pitch, yaw da gradi a radianti
+        // Convert roll, pitch, yaw from degrees to radians
         const double deg_to_rad = M_PI / 180.0;
         const double roll_rad = rotation_roll_ * deg_to_rad;
         const double pitch_rad = rotation_pitch_ * deg_to_rad;
         const double yaw_rad = rotation_yaw_ * deg_to_rad;
 
-        // Calcolo del quaternione secondo la convenzione ZYX (Roll su X, Pitch su Y, Yaw su Z)
+        // Compute quaternion using ZYX convention (Roll on X, Pitch on Y, Yaw on Z)
         const double cr = std::cos(roll_rad * 0.5);
         const double sr = std::sin(roll_rad * 0.5);
         const double cp = std::cos(pitch_rad * 0.5);
@@ -156,14 +156,14 @@ private:
 
         octomap_with_pose.origin = origin_pose;
 
-        // B. Prepariamo la richiesta per il servizio
+        // B. Prepare service request
         auto request = std::make_shared<moveit_msgs::srv::ApplyPlanningScene::Request>();
         request->scene.is_diff = true;
         request->scene.world.octomap = octomap_with_pose;
 
-        RCLCPP_INFO(this->get_logger(), "OctoMap ricevuta! Invio al servizio di MoveIt in corso...");
+        RCLCPP_INFO(this->get_logger(), "OctoMap received. Sending to MoveIt planning scene service...");
 
-        // C. Chiamata asincrona al servizio con callback di completamento
+        // C. Async service call with completion callback
         client_->async_send_request(
             request,
             [this](rclcpp::Client<moveit_msgs::srv::ApplyPlanningScene>::SharedFuture future)
@@ -173,18 +173,18 @@ private:
                     auto response = future.get();
                     if (response->success)
                     {
-                        RCLCPP_INFO(this->get_logger(), "SUCCESSO: OctoMap applicata alla Planning Scene! Il nodo termina.");
+                        RCLCPP_INFO(this->get_logger(), "SUCCESS: OctoMap applied to Planning Scene. Shutting down.");
                     }
                     else
                     {
-                        RCLCPP_ERROR(this->get_logger(), "MoveIt ha rifiutato l'aggiornamento della Planning Scene.");
+                        RCLCPP_ERROR(this->get_logger(), "MoveIt rejected the Planning Scene update.");
                     }
                 }
                 catch (const std::exception &e)
                 {
-                    RCLCPP_ERROR(this->get_logger(), "Errore durante la chiamata al servizio: %s", e.what());
+                    RCLCPP_ERROR(this->get_logger(), "Service call failed: %s", e.what());
                 }
-                // Chiudiamo il nodo una volta completata l'operazione
+                // Shut down once the one-shot update finishes
                 rclcpp::shutdown();
             });
     }

@@ -1,3 +1,6 @@
+import os
+
+from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration
@@ -5,12 +8,32 @@ from launch.conditions import IfCondition
 from launch_ros.actions import Node
 
 
+def _default_pointcloud_results_dir():
+    """Resolves the default PointCloud_results directory from AURORA_DATA_DIR or install metadata."""
+    env_dir = os.environ.get('AURORA_DATA_DIR', '').strip()
+    if env_dir:
+        return env_dir
+    marker = os.path.join(
+        get_package_share_directory('ply_publisher_pkg'),
+        'config',
+        'pointcloud_results_dir.txt',
+    )
+    if os.path.exists(marker):
+        with open(marker, 'r', encoding='utf-8') as f:
+            path = f.read().strip()
+            if path:
+                return path
+    return ''
+
+
 def generate_launch_description():
+    data_dir = _default_pointcloud_results_dir()
+
     # 1. Declare Launch Arguments (Command line variables)
     ply_file_arg = DeclareLaunchArgument(
         'ply_file',
-        default_value='',
-        description='Absolute path to your canopy point-cloud PLY file (required)'
+        default_value=os.path.join(data_dir, 'pointcloud_corrected.ply') if data_dir else '',
+        description='Absolute path to your canopy point-cloud PLY file'
     )
 
     leaf_size_arg = DeclareLaunchArgument(
@@ -21,8 +44,20 @@ def generate_launch_description():
 
     apple_csv_arg = DeclareLaunchArgument(
         'apple_csv',
-        default_value='',
+        default_value=os.path.join(data_dir, 'results_table.csv') if data_dir else '',
         description='Optional path to detected apples CSV file (used when filter_apples:=true)'
+    )
+
+    translation_yaml_arg = DeclareLaunchArgument(
+        'translation_yaml',
+        default_value='',
+        description='Optional path to translation YAML (defaults to ply_publisher_pkg/config/translation.yaml)'
+    )
+
+    base_frame_arg = DeclareLaunchArgument(
+        'base_frame_id',
+        default_value='world',
+        description='Fixed planning frame ID for the OctoMap and Planning Scene'
     )
 
     filter_apples_arg = DeclareLaunchArgument(
@@ -98,6 +133,8 @@ def generate_launch_description():
         ply_file_arg,
         leaf_size_arg,
         apple_csv_arg,
+        translation_yaml_arg,
+        base_frame_arg,
         filter_apples_arg,
         apple_margin_arg,
         max_apple_radius_arg,
@@ -110,12 +147,12 @@ def generate_launch_description():
         min_cluster_size_arg,
         push_to_planning_scene_arg,
 
-        # 2. Static TF Publisher (world -> sensor_link)
+        # 2. Static TF Publisher (base_frame_id -> sensor_link)
         Node(
             package='tf2_ros',
             executable='static_transform_publisher',
             name='static_transform_publisher',
-            arguments=['0', '0', '0', '0', '0', '0', 'world', 'sensor_link']
+            arguments=['0', '0', '0', '0', '0', '0', LaunchConfiguration('base_frame_id'), 'sensor_link']
         ),
 
         # 3. Your custom PLY Publisher Node
@@ -127,6 +164,7 @@ def generate_launch_description():
                 'ply_file_path': LaunchConfiguration('ply_file'),
                 'leaf_size': LaunchConfiguration('leaf_size'),
                 'apple_csv_path': LaunchConfiguration('apple_csv'),
+                'translation_yaml_path': LaunchConfiguration('translation_yaml'),
                 'filter_apples': LaunchConfiguration('filter_apples'),
                 'apple_margin': LaunchConfiguration('apple_margin'),
                 'max_apple_radius': LaunchConfiguration('max_apple_radius'),
@@ -149,10 +187,10 @@ def generate_launch_description():
                 ('cloud_in', 'pc_trees')
             ],
             parameters=[
-                {'frame_id': 'world'},
-                {'base_frame_id': 'world'},
+                {'frame_id': LaunchConfiguration('base_frame_id')},
+                {'base_frame_id': LaunchConfiguration('base_frame_id')},
                 # Match OctoMap's internal resolution to the incoming VoxelGrid leaf size
-                {'resolution': LaunchConfiguration('leaf_size')}, 
+                {'resolution': LaunchConfiguration('leaf_size')},
                 {'sensor_model.max_range': 50.0},
                 {'latch': True}
             ]
@@ -173,9 +211,9 @@ def generate_launch_description():
                 ('octomap_point_cloud_centers', 'octomap_point_cloud_centers_unfiltered'),
             ],
             parameters=[
-                {'frame_id': 'world'},
-                {'base_frame_id': 'world'},
-                {'resolution': LaunchConfiguration('leaf_size')}, 
+                {'frame_id': LaunchConfiguration('base_frame_id')},
+                {'base_frame_id': LaunchConfiguration('base_frame_id')},
+                {'resolution': LaunchConfiguration('leaf_size')},
                 {'sensor_model.max_range': 50.0},
                 {'latch': True}
             ]
@@ -193,7 +231,8 @@ def generate_launch_description():
             parameters=[
                 {'octomap_topic': 'octomap_full'},
                 {'service_name': 'apply_planning_scene'},
-                {'base_frame_id': 'world'},
+                {'base_frame_id': LaunchConfiguration('base_frame_id')},
+                {'translation_yaml_path': LaunchConfiguration('translation_yaml')},
             ]
         )
     ])

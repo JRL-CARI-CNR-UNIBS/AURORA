@@ -2,12 +2,15 @@
  * @file fruit_aware_harvesting_example.cpp
  * @brief Minimal ROS 2 / MoveIt 2 example of Fruit-Aware Multi-Goal Harvesting (Algorithms 1 & 2).
  *
- * Reads fruit targets from a CSV (id,x,y,z,radius,quality_cost), adds spheres to MoveIt's
- * PlanningScene, queries /apple_ik_collision_check for collision-free IK goals, registers them
- * stochastically (Algorithm 1), plans with MIRRT* (Algorithm 2), publishes trajectories for RViz
- * visualization, and removes harvested fruits until all reachable targets are picked.
+ * Reads fruit targets from either a 40-column PointCloud_results table (applying translation.yaml
+ * offsets and normalizing MergedMetrics) or a 6-column CSV (id,x,y,z,radius,quality_cost), adds
+ * spheres to MoveIt's PlanningScene, queries /apple_ik_collision_check for collision-free IK goals,
+ * registers them stochastically (Algorithm 1), plans with MIRRT* (Algorithm 2), publishes
+ * trajectories for RViz visualization, and removes harvested fruits until all reachable targets are
+ * picked.
  */
 
+#include "apple_scene_loader.hpp"
 #include "fruit_aware_mirrt.hpp"
 
 #include <ament_index_cpp/get_package_share_directory.hpp>
@@ -19,12 +22,10 @@
 #include <moveit/robot_trajectory/robot_trajectory.hpp>
 #include <moveit/trajectory_processing/time_optimal_trajectory_generation.hpp>
 #include <moveit_collision_checker/collision_checkers/moveit_collision_checker.h>
-#include <moveit_msgs/msg/collision_object.hpp>
 #include <moveit_msgs/msg/display_trajectory.hpp>
 #include <moveit_msgs/srv/apply_planning_scene.hpp>
 #include <moveit_msgs/srv/get_planning_scene.hpp>
 #include <rclcpp/rclcpp.hpp>
-#include <shape_msgs/msg/solid_primitive.hpp>
 
 #include <graph_core/metrics/euclidean_metrics.h>
 #include <graph_core/metrics/goal_cost_function_base.h>
@@ -32,8 +33,7 @@
 
 #include <chrono>
 #include <cmath>
-#include <fstream>
-#include <sstream>
+#include <filesystem>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -42,116 +42,23 @@
 namespace
 {
 
-  struct AppleTarget
+  Eigen::Vector3d resolveRobotBasePosition(const planning_scene::PlanningScenePtr &planning_scene,
+                                           const std::string &robot_base_link,
+                                           const rclcpp::Logger &log)
   {
-    std::string id;
-    double x{};
-    double y{};
-    double z{};
-    double radius{0.04};
-    double quality_cost{0.0};
-  };
-
-  /// Loads `id,x,y,z,radius,quality_cost` rows (ignoring empty lines and '#' comments).
-  std::vector<AppleTarget> loadApplesCsv(const std::string &path)
-  {
-    std::vector<AppleTarget> apples;
-    std::ifstream file(path);
-    if (!file.is_open())
+    const Eigen::Vector3d fallback(0.0, 0.0, 0.8);
+    if (planning_scene && !robot_base_link.empty())
     {
-      return apples;
-    }
-
-    std::string line;
-    bool header_skipped = false;
-    while (std::getline(file, line))
-    {
-      if (line.empty() || line[0] == '#')
+      const auto &state = planning_scene->getCurrentState();
+      if (state.knowsFrameTransform(robot_base_link))
       {
-        continue;
+        return state.getFrameTransform(robot_base_link).translation();
       }
-      if (!header_skipped)
-      {
-        header_skipped = true;
-        continue;
-      }
-
-      std::stringstream ss(line);
-      std::string col;
-      std::vector<std::string> cols;
-      while (std::getline(ss, col, ','))
-      {
-        cols.push_back(col);
-      }
-      if (cols.size() < 6)
-      {
-        continue;
-      }
-
-      AppleTarget a;
-      a.id = cols[0];
-      a.x = std::stod(cols[1]);
-      a.y = std::stod(cols[2]);
-      a.z = std::stod(cols[3]);
-      a.radius = std::stod(cols[4]);
-      a.quality_cost = std::stod(cols[5]);
-      apples.push_back(std::move(a));
+      RCLCPP_WARN(log,
+                  "Robot base link '%s' not found in planning scene; using fallback (%.3f, %.3f, %.3f).",
+                  robot_base_link.c_str(), fallback.x(), fallback.y(), fallback.z());
     }
-    return apples;
-  }
-
-  bool applyPlanningSceneDiff(const rclcpp::Client<moveit_msgs::srv::ApplyPlanningScene>::SharedPtr &client,
-                              const moveit_msgs::msg::PlanningScene &diff)
-  {
-    auto req = std::make_shared<moveit_msgs::srv::ApplyPlanningScene::Request>();
-    req->scene = diff;
-    req->scene.is_diff = true;
-    auto fut = client->async_send_request(req);
-    if (fut.wait_for(std::chrono::seconds(5)) != std::future_status::ready)
-    {
-      return false;
-    }
-    return fut.get()->success;
-  }
-
-  void addApplesToScene(const rclcpp::Client<moveit_msgs::srv::ApplyPlanningScene>::SharedPtr &client,
-                        const std::vector<AppleTarget> &apples,
-                        const std::string &frame_id)
-  {
-    moveit_msgs::msg::PlanningScene diff;
-    for (const auto &a : apples)
-    {
-      moveit_msgs::msg::CollisionObject obj;
-      obj.header.frame_id = frame_id;
-      obj.id = a.id;
-      obj.operation = moveit_msgs::msg::CollisionObject::ADD;
-
-      shape_msgs::msg::SolidPrimitive sphere;
-      sphere.type = shape_msgs::msg::SolidPrimitive::SPHERE;
-      sphere.dimensions = {a.radius};
-      obj.primitives.push_back(sphere);
-
-      geometry_msgs::msg::Pose pose;
-      pose.position.x = a.x;
-      pose.position.y = a.y;
-      pose.position.z = a.z;
-      pose.orientation.w = 1.0;
-      obj.primitive_poses.push_back(pose);
-
-      diff.world.collision_objects.push_back(std::move(obj));
-    }
-    applyPlanningSceneDiff(client, diff);
-  }
-
-  void removeAppleFromScene(const rclcpp::Client<moveit_msgs::srv::ApplyPlanningScene>::SharedPtr &client,
-                            const std::string &apple_id)
-  {
-    moveit_msgs::msg::PlanningScene diff;
-    moveit_msgs::msg::CollisionObject obj;
-    obj.id = apple_id;
-    obj.operation = moveit_msgs::msg::CollisionObject::REMOVE;
-    diff.world.collision_objects.push_back(std::move(obj));
-    applyPlanningSceneDiff(client, diff);
+    return fallback;
   }
 
   planning_scene::PlanningScenePtr fetchPlanningScene(
@@ -181,7 +88,7 @@ namespace
 
   std::vector<fruit_aware_mirrt::GoalCandidate> requestCollisionFreeGoals(
       const rclcpp::Client<apple_msgs::srv::IkCollisionRequest>::SharedPtr &client,
-      const std::vector<AppleTarget> &apples,
+      const std::vector<apple_scene_loader::AppleTarget> &apples,
       const std::string &frame_id,
       bool is_scene_new)
   {
@@ -191,18 +98,13 @@ namespace
 
     for (const auto &a : apples)
     {
-      geometry_msgs::msg::Pose p;
-      p.position.x = a.x;
-      p.position.y = a.y;
-      p.position.z = a.z;
-      p.orientation.w = 1.0;
-      req->apple_poses.poses.push_back(p);
+      req->apple_poses.poses.push_back(a.pose);
       req->apple_costs.push_back(a.quality_cost);
       req->apple_ids.push_back(a.id);
     }
 
     auto fut = client->async_send_request(req);
-    if (fut.wait_for(std::chrono::seconds(120)) != std::future_status::ready)
+    if (fut.wait_for(std::chrono::seconds(600)) != std::future_status::ready)
     {
       return {};
     }
@@ -303,10 +205,20 @@ int main(int argc, char **argv)
   auto node = std::make_shared<rclcpp::Node>("fruit_aware_harvesting_example");
 
   const std::string share_dir = ament_index_cpp::get_package_share_directory("apple_picking_test");
+  const std::string results_table_csv =
+      apple_scene_loader::getDefaultPointCloudResultsDir() + "/results_table.csv";
+  const std::string default_apples_csv = std::filesystem::exists(results_table_csv)
+                                             ? results_table_csv
+                                             : (share_dir + "/config/sample_apples.csv");
+
   node->declare_parameter<std::string>("group_name", "arm");
   node->declare_parameter<std::string>("base_frame_id", "world");
+  node->declare_parameter<std::string>("robot_base_link", "ur10e_base_link");
   node->declare_parameter<std::vector<double>>("start_configuration", std::vector<double>{});
-  node->declare_parameter<std::string>("apples_csv_path", share_dir + "/config/sample_apples.csv");
+  node->declare_parameter<std::string>("apples_csv_path", default_apples_csv);
+  node->declare_parameter<std::string>("translation_yaml_path", "");
+  node->declare_parameter<double>("max_apple_radius", 0.064);
+  node->declare_parameter<bool>("set_apple_colors", true);
   node->declare_parameter<std::string>("mirrt_params_file", share_dir + "/config/mirrt_params.yaml");
   node->declare_parameter<std::string>("apple_service_name", "/apple_ik_collision_check");
   node->declare_parameter<double>("apple_weight", 10.0);
@@ -322,8 +234,12 @@ int main(int argc, char **argv)
 
   const std::string group_name = node->get_parameter("group_name").as_string();
   const std::string base_frame_id = node->get_parameter("base_frame_id").as_string();
+  const std::string robot_base_link = node->get_parameter("robot_base_link").as_string();
   const auto start_param = node->get_parameter("start_configuration").as_double_array();
   const std::string apples_csv = node->get_parameter("apples_csv_path").as_string();
+  const std::string translation_yaml = node->get_parameter("translation_yaml_path").as_string();
+  const double max_apple_radius = node->get_parameter("max_apple_radius").as_double();
+  const bool set_apple_colors = node->get_parameter("set_apple_colors").as_bool();
   const std::string mirrt_params_file = node->get_parameter("mirrt_params_file").as_string();
   const std::string apple_service = node->get_parameter("apple_service_name").as_string();
   const double apple_weight = node->get_parameter("apple_weight").as_double();
@@ -365,7 +281,22 @@ int main(int argc, char **argv)
     return 1;
   }
 
-  std::vector<AppleTarget> remaining = loadApplesCsv(apples_csv);
+  robot_model_loader::RobotModelLoader rml(node, "robot_description");
+  const moveit::core::RobotModelPtr robot_model = rml.getModel();
+  if (!robot_model || !robot_model->getJointModelGroup(group_name))
+  {
+    RCLCPP_ERROR(node->get_logger(), "Failed to load RobotModel or group '%s'.", group_name.c_str());
+    stop_executor();
+    return 1;
+  }
+
+  const planning_scene::PlanningScenePtr initial_scene = fetchPlanningScene(get_ps_client, robot_model);
+  const Eigen::Vector3d robot_base_pos = resolveRobotBasePosition(initial_scene, robot_base_link, node->get_logger());
+
+  const apple_scene_loader::Translations translations =
+      apple_scene_loader::loadTranslations(node->get_logger(), translation_yaml);
+  std::vector<apple_scene_loader::AppleTarget> remaining = apple_scene_loader::loadApplesFromCsv(
+      apples_csv, translations, base_frame_id, node->get_logger(), robot_base_pos, max_apple_radius);
   if (remaining.empty())
   {
     RCLCPP_ERROR(node->get_logger(), "No targets loaded from '%s'.", apples_csv.c_str());
@@ -373,13 +304,10 @@ int main(int argc, char **argv)
     return 1;
   }
   const std::size_t total_apples = remaining.size();
-  addApplesToScene(apply_ps_client, remaining, base_frame_id);
-
-  robot_model_loader::RobotModelLoader rml(node, "robot_description");
-  const moveit::core::RobotModelPtr robot_model = rml.getModel();
-  if (!robot_model || !robot_model->getJointModelGroup(group_name))
+  if (!apple_scene_loader::applyApplesToPlanningScene(
+          apply_ps_client, remaining, base_frame_id, set_apple_colors, node->get_logger()))
   {
-    RCLCPP_ERROR(node->get_logger(), "Failed to load RobotModel or group '%s'.", group_name.c_str());
+    RCLCPP_ERROR(node->get_logger(), "Failed to add apple targets to PlanningScene.");
     stop_executor();
     return 1;
   }
@@ -499,9 +427,9 @@ int main(int argc, char **argv)
       continue;
     }
 
-    removeAppleFromScene(apply_ps_client, target_id);
+    apple_scene_loader::removeApplesFromPlanningScene(apply_ps_client, {target_id}, node->get_logger());
     remaining.erase(std::remove_if(remaining.begin(), remaining.end(),
-                                   [&](const AppleTarget &a) { return a.id == target_id; }),
+                                   [&](const apple_scene_loader::AppleTarget &a) { return a.id == target_id; }),
                     remaining.end());
 
     ++harvested;

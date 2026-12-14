@@ -3,8 +3,14 @@ fruit_aware_harvesting_example:
     # Robot cell settings (adapt these + robot_name/moveit_config_package for your cell)
     group_name: "arm"
     base_frame_id: "world"
+    robot_base_link: "ur10e_base_link"       # Link used to orient nominal approach direction (+Z toward apple)
     start_configuration: [1.570796327, -2.09440, 2.00713, -1.570796327, -1.570796327, 0.0]  # Empty list uses current state
     apple_service_name: "/apple_ik_collision_check"
+
+    # Apple CSV / canopy transform settings (defaults to PointCloud_results/results_table.csv)
+    translation_yaml_path: ""                # Empty uses ply_publisher_pkg/config/translation.yaml
+    max_apple_radius: 0.064                  # Radius filter (m) for 40-column results_table*.csv
+    set_apple_colors: true                   # Color apple collision objects green in RViz
 
     # Paper algorithm parameters (Table 4)
     apple_weight: 10.0

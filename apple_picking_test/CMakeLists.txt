@@ -32,6 +32,9 @@ find_package(moveit_msgs REQUIRED)
 find_package(moveit_collision_checker REQUIRED)
 find_package(apple_msgs REQUIRED)
 
+get_filename_component(AURORA_POINTCLOUD_RESULTS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../PointCloud_results" ABSOLUTE)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/pointcloud_results_dir.txt" "${AURORA_POINTCLOUD_RESULTS_DIR}\n")
+
 # 1. Standalone offline example (no MoveIt / ROS services required)
 add_executable(offline_mirrt_example src/offline_mirrt_example.cpp)
 target_include_directories(offline_mirrt_example PUBLIC
@@ -50,6 +53,7 @@ target_link_libraries(offline_mirrt_example PUBLIC
 
 # 2. End-to-end MoveIt 2 harvesting example (Algorithms 1 & 2)
 add_executable(fruit_aware_harvesting_example src/fruit_aware_harvesting_example.cpp)
+target_compile_definitions(fruit_aware_harvesting_example PRIVATE AURORA_POINTCLOUD_RESULTS_DIR="${AURORA_POINTCLOUD_RESULTS_DIR}")
 target_include_directories(fruit_aware_harvesting_example PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>
@@ -72,7 +76,26 @@ target_link_libraries(fruit_aware_harvesting_example PUBLIC
   yaml-cpp
 )
 
-install(TARGETS offline_mirrt_example fruit_aware_harvesting_example
+# 3. Standalone MoveIt 2 apple target visualizer / scene loader
+add_executable(visualize_apples src/visualize_apples.cpp)
+target_compile_definitions(visualize_apples PRIVATE AURORA_POINTCLOUD_RESULTS_DIR="${AURORA_POINTCLOUD_RESULTS_DIR}")
+target_include_directories(visualize_apples PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
+  ${EIGEN3_INCLUDE_DIRS}
+)
+ament_target_dependencies(visualize_apples PUBLIC
+  rclcpp
+  geometry_msgs
+  shape_msgs
+  moveit_msgs
+  ament_index_cpp
+)
+target_link_libraries(visualize_apples PUBLIC
+  yaml-cpp
+)
+
+install(TARGETS offline_mirrt_example fruit_aware_harvesting_example visualize_apples
   DESTINATION lib/${PROJECT_NAME}
 )
 
@@ -82,6 +105,10 @@ install(DIRECTORY include/
 
 install(DIRECTORY launch config
   DESTINATION share/${PROJECT_NAME}
+)
+
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/pointcloud_results_dir.txt"
+  DESTINATION share/${PROJECT_NAME}/config
 )
 
 ament_package()

@@ -27,21 +27,25 @@
 namespace
 {
 /**
- * @brief Resolves the apple_ws workspace root, for locating files that live outside any
- * installed package share directory (e.g. apple_files/).
+ * @brief Resolves the default directory holding the orchard PLY and CSV datasets.
  *
- * Honors the APPLE_WS_ROOT environment variable when set; otherwise falls back to
- * ~/projects/apple_ws, assuming the standard workspace layout under the user's home
- * directory. Set APPLE_WS_ROOT in your shell profile if the workspace lives elsewhere.
+ * Honors the AURORA_DATA_DIR environment variable when non-empty; otherwise falls back to
+ * the CMake-recorded AURORA/PointCloud_results directory.
  */
-std::string getWorkspaceRoot()
+std::string getDefaultDataDir()
 {
-    if (const char *env = std::getenv("APPLE_WS_ROOT"))
+    if (const char *env = std::getenv("AURORA_DATA_DIR"))
     {
-        return std::string(env);
+        if (*env != '\0')
+        {
+            return std::string(env);
+        }
     }
-    const char *home = std::getenv("HOME");
-    return (home ? std::string(home) : std::string()) + "/projects/apple_ws";
+#ifdef AURORA_POINTCLOUD_RESULTS_DIR
+    return std::string(AURORA_POINTCLOUD_RESULTS_DIR);
+#else
+    return ".";
+#endif
 }
 } // namespace
 
@@ -60,14 +64,17 @@ public:
         : Node("ply_publisher")
     {
         // 1. Declare parameters
-        this->declare_parameter<std::string>("ply_file_path", getWorkspaceRoot() + "/apple_files/pointcloud_corrected_half.ply");
+        const std::string data_dir = getDefaultDataDir();
+        this->declare_parameter<std::string>("ply_file_path", data_dir + "/pointcloud_corrected.ply");
         std::string file_path = this->get_parameter("ply_file_path").as_string();
 
         this->declare_parameter<double>("leaf_size", 0.05);
         double leaf_size = this->get_parameter("leaf_size").as_double();
 
-        this->declare_parameter<std::string>("apple_csv_path", getWorkspaceRoot() + "/apple_files/results_table.csv");
+        this->declare_parameter<std::string>("apple_csv_path", data_dir + "/results_table.csv");
         std::string apple_csv_path = this->get_parameter("apple_csv_path").as_string();
+
+        this->declare_parameter<std::string>("translation_yaml_path", "");
 
         this->declare_parameter<bool>("filter_apples", true);
         bool filter_apples = this->get_parameter("filter_apples").as_bool();
@@ -124,26 +131,41 @@ private:
     rclcpp::TimerBase::SharedPtr timer_;
     sensor_msgs::msg::PointCloud2 pc_msg_;
     sensor_msgs::msg::PointCloud2 pc_msg_unfiltered_;
-    double translation_x_;
-    double translation_y_;
-    double translation_z_;
+    double translation_x_{0.0};
+    double translation_y_{0.0};
+    double translation_z_{0.0};
     rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr publisher_;
     rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr publisher_unfiltered_;
 
     void load_yaml_params()
     {
-        std::string package_share_directory =
-            ament_index_cpp::get_package_share_directory("ply_publisher_pkg");
+        std::string yaml_path = this->get_parameter("translation_yaml_path").as_string();
+        if (yaml_path.empty())
+        {
+            std::string package_share_directory =
+                ament_index_cpp::get_package_share_directory("ply_publisher_pkg");
+            yaml_path = package_share_directory + "/config/translation.yaml";
+        }
 
-        std::string yaml_path = package_share_directory + "/config/translation.yaml";
-
-        YAML::Node config = YAML::LoadFile(yaml_path);
-        translation_x_ = config["ply_to_octomap"]["x"].as<double>();
-        translation_y_ = config["ply_to_octomap"]["y"].as<double>();
-        translation_z_ = config["ply_to_octomap"]["z"].as<double>();
-
-        RCLCPP_INFO(this->get_logger(), "Loaded translation offsets: x: %f, y: %f, z: %f",
-                    translation_x_, translation_y_, translation_z_);
+        try
+        {
+            YAML::Node config = YAML::LoadFile(yaml_path);
+            if (config["ply_to_octomap"])
+            {
+                if (config["ply_to_octomap"]["x"])
+                    translation_x_ = config["ply_to_octomap"]["x"].as<double>();
+                if (config["ply_to_octomap"]["y"])
+                    translation_y_ = config["ply_to_octomap"]["y"].as<double>();
+                if (config["ply_to_octomap"]["z"])
+                    translation_z_ = config["ply_to_octomap"]["z"].as<double>();
+            }
+            RCLCPP_INFO(this->get_logger(), "Loaded translation offsets from '%s': x: %f, y: %f, z: %f",
+                        yaml_path.c_str(), translation_x_, translation_y_, translation_z_);
+        }
+        catch (const std::exception &e)
+        {
+            RCLCPP_ERROR(this->get_logger(), "Failed to load translation YAML ('%s'): %s", yaml_path.c_str(), e.what());
+        }
     }
 
     std::vector<AppleFilterData> load_apples_from_csv(const std::string &csv_path, double max_radius)
@@ -453,7 +475,6 @@ private:
             std::chrono::seconds(2),
             [this]()
             {
-                this->pc_msg_.header.stamp = this->now();
                 auto now_stamp = this->now();
 
                 this->pc_msg_.header.stamp = now_stamp;
